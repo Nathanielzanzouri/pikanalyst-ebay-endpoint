@@ -421,10 +421,14 @@ const supabase = createClient(
 //   free  → 20 scans lifetime (via free_scans_used, never resets)
 //   pro   → 100 scans / month (via monthly_scans_used, resets at billing cycle)
 //   power → 300 scans / month (via monthly_scans_used)
+//   seller → "unlimited" for one seller (via monthly_scans_used). 5000/month is a
+//            fair-use safety ceiling, not a marketed quota: a seller doing
+//            5 lives/week × 80 items is ~1600 scans/month. It only stops a
+//            shared/abused account from running up the SerpApi bill.
 // + topup_balance (never expires) for pro/power overflow
 // Used for display purposes (/me, /auth/google response). The actual
 // quota enforcement is in the consume_scan Supabase RPC.
-const PLAN_LIMITS = { free: 20, pro: 100, power: 300 };
+const PLAN_LIMITS = { free: 20, pro: 100, power: 300, seller: 5000 };
 
 // Get current month as YYYY-MM string
 function currentMonth() { return new Date().toISOString().slice(0, 7); }
@@ -3288,23 +3292,32 @@ const STRIPE_PRICE_IDS = {
   pro:   'price_1UCR2KGZw1nrPqC9U8n1cUFd', // Lakkot Pro — €9.99/mo / 100 scans (live)
   power: 'price_1UCR2rGZw1nrPqC9ffKY0ZhS', // Lakkot Power — €19.99/mo / 300 scans (live)
   topup: 'price_1TiwruGZw1nrPqC9Ly0Bm7ao', // Lakkot Top-up — €6.99 one-time / +20 scans (live)
+  seller: 'price_1UoUuBGZw1nrPqC9UcV3zQ7y', // Lakkot Vendeurs — €29/mo / unlimited, 7-day trial (live)
 };
 
 app.post('/stripe/checkout', async (req, res) => {
   const { email, plan } = req.body;
   if (!email) return res.status(400).json({ error: 'missing_email' });
 
-  const priceId = STRIPE_PRICE_IDS[plan] || STRIPE_PRICE_IDS.pro;
+  // Only plans we actually sell through this endpoint. An unknown plan falls
+  // back to 'pro' for BOTH the price and the metadata, so the webhook can never
+  // grant a plan the customer did not pay for (and 'topup' has its own route).
+  const SUBSCRIPTION_PLANS = ['pro', 'power', 'seller'];
+  const safePlan = SUBSCRIPTION_PLANS.includes(plan) ? plan : 'pro';
+  const isSeller = safePlan === 'seller';
 
   try {
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       customer_email: email,
-      line_items: [{ price: priceId, quantity: 1 }],
+      line_items: [{ price: STRIPE_PRICE_IDS[safePlan], quantity: 1 }],
       allow_promotion_codes: true,
+      // Sellers get 7 days free; the card is collected up front and the
+      // subscription is cancelled automatically if the trial ends unpaid.
+      ...(isSeller ? { subscription_data: { trial_period_days: 7 } } : {}),
       success_url: 'https://lakkot.com/success?session_id={CHECKOUT_SESSION_ID}',
-      cancel_url: 'https://lakkot.com/pricing',
-      metadata: { email, plan: plan || 'pro' },
+      cancel_url: isSeller ? 'https://lakkot.com/vendeurs' : 'https://lakkot.com/pricing',
+      metadata: { email, plan: safePlan },
     });
     console.log('[Lakkot] Stripe checkout session created:', session.id, '| email:', email, '| plan:', plan);
     return res.json({ url: session.url });
@@ -4194,7 +4207,7 @@ app.post('/scan/graded-prices', async (req, res) => {
     const user = token
       ? (await supabase.from('users').select('plan').eq('token', token).single()).data
       : null;
-    const paid = !!user && (user.plan === 'pro' || user.plan === 'power');
+    const paid = !!user && (user.plan === 'pro' || user.plan === 'power' || user.plan === 'seller');
     if (!paid) return res.status(403).json({ error: 'upgrade_required' });
   }
 
