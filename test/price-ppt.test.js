@@ -20,16 +20,34 @@ test('card number normalisation', () => {
 test('query split', () => {
   assert.deepEqual(splitQuery('pikachu 173/165'), { name: 'pikachu', number: '173/165' });
   assert.deepEqual(splitQuery('charizard base set'), { name: 'charizard base set', number: '' });
+  assert.deepEqual(splitQuery('zapdos 145 vending'), { name: 'zapdos vending', number: '145' });
 });
 
-test('pickBest needs the card number to match, never guesses', () => {
+test('pickBest needs name and number to match exactly, never guesses', () => {
   const cards = [
     { name: 'Pikachu', cardNumber: '025/165', prices: { market: 1 } },
-    { name: 'Pikachu', cardNumber: '173/165', prices: { market: 50 } },
+    { name: 'Pikachu - 173/165', cardNumber: '173/165', prices: { market: 50 } },
   ];
   assert.equal(pickBest(cards, { name: 'pikachu', number: '173/165' }).prices.market, 50);
   assert.equal(pickBest(cards, { name: 'pikachu', number: '199/165' }), null);
   assert.equal(pickBest(cards, { name: 'mewtwo', number: '173/165' }), null);
+});
+
+test('pickBest rejects the wrong matches seen in production tests', () => {
+  // "zapdos 145" (old Japanese card) must not become "Zapdos ex - 145/165"
+  assert.equal(pickBest([{ name: 'Zapdos ex - 145/165', setName: 'SV2a: Pokemon Card 151', cardNumber: '145/165', prices: { market: 0.42 } }], { name: 'zapdos', number: '145' }), null);
+  // "hitmonlee 106" must not become "Gravity Mountain - 138/106"
+  assert.equal(pickBest([{ name: 'Gravity Mountain - 138/106', setName: 'SV8', cardNumber: '138/106', prices: { market: 6.85 } }], { name: 'hitmonlee', number: '106' }), null);
+  // same name and number in two sets with different prices → ambiguous
+  assert.equal(pickBest([
+    { name: 'Zapdos', setName: 'Vending A', cardNumber: '145', prices: { market: 60 } },
+    { name: 'Zapdos', setName: 'Fossil', cardNumber: '145', prices: { market: 20 } },
+  ], { name: 'zapdos', number: '145' }), null);
+  // a set word in the query settles it
+  assert.equal(pickBest([
+    { name: 'Zapdos', setName: 'Vending A', cardNumber: '145', prices: { market: 60 } },
+    { name: 'Zapdos', setName: 'Fossil', cardNumber: '145', prices: { market: 20 } },
+  ], { name: 'zapdos vending', number: '145' }).prices.market, 60);
 });
 
 test('extractPrices reads market, low and a Cardmarket value when present', () => {

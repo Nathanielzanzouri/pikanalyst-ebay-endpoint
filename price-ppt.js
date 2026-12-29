@@ -26,33 +26,47 @@ function normNumber(n) {
 }
 
 // "pikachu 173/165" → { name: 'pikachu', number: '173/165' }
+// "zapdos 145 vending" → { name: 'zapdos vending', number: '145' } (old cards: bare number)
 function splitQuery(q) {
   const s = String(q || '').trim();
   const m = s.match(/\b([A-Za-z]{0,3}\d{1,3}\s*\/\s*[A-Za-z]{0,3}\d{1,3})\b/);
-  if (!m) return { name: s, number: '' };
-  return { name: s.replace(m[0], ' ').replace(/\s+/g, ' ').trim(), number: m[1].replace(/\s+/g, '') };
+  if (m) return { name: s.replace(m[0], ' ').replace(/\s+/g, ' ').trim(), number: m[1].replace(/\s+/g, '') };
+  const b = s.match(/(?:^|\s)(?:no\.?\s*)?(\d{1,3})(?=\s|$)/i);
+  if (b) return { name: s.replace(b[0], ' ').replace(/\s+/g, ' ').trim(), number: b[1] };
+  return { name: s, number: '' };
 }
 
 function cardNumberOf(c) {
   return c?.cardNumber ?? c?.number ?? c?.card_number ?? c?.collectorNumber ?? '';
 }
 
-// Pick the card whose number matches; among those prefer the name match.
+// Never guess: every word of the asked name must be in the card's name or set,
+// and the number must match exactly (with its total when one was asked).
+// Several cards left with different prices → ambiguous → no match.
+function totalOf(n) {
+  const parts = String(n || '').split('/');
+  return parts.length > 1 ? normNumber(parts[1]) : '';
+}
 function pickBest(cards, { name, number }) {
   if (!Array.isArray(cards) || !cards.length) return null;
+  const tokens = String(name || '').toLowerCase().split(/[^a-z]+/).filter(t => t.length > 2);
+  if (!tokens.length) return null;
   const wantNum = number ? normNumber(number) : '';
-  const tokens = String(name || '').toLowerCase().split(/[^a-z0-9]+/).filter(t => t.length > 2);
-  const scored = cards.map(c => {
-    const numOk = wantNum ? normNumber(cardNumberOf(c)) === wantNum : false;
-    const title = String(c?.name || '').toLowerCase();
-    const nameHits = tokens.filter(t => title.includes(t)).length;
-    return { c, numOk, nameHits };
+  const wantTotal = number ? totalOf(number) : '';
+  const pool = cards.filter(c => {
+    const hay = (String(c?.name || '') + ' ' + String(c?.setName ?? c?.set?.name ?? '')).toLowerCase();
+    if (!tokens.every(t => hay.includes(t))) return false;
+    if (!String(c?.name || '').toLowerCase().includes(tokens[0])) return false; // first word = the Pokémon
+    if (!wantNum) return true;
+    const cn = cardNumberOf(c);
+    if (normNumber(cn) !== wantNum) return false;
+    if (wantTotal) return totalOf(cn) === wantTotal;
+    return totalOf(cn) === '';                     // bare number asked → card must not be "145/165"
   });
-  const pool = wantNum ? scored.filter(s => s.numOk) : scored;
-  if (!pool.length) return null;           // number asked but not found → no guess
-  pool.sort((a, b) => b.nameHits - a.nameHits);
-  if (tokens.length && pool[0].nameHits === 0) return null;
-  return pool[0].c;
+  if (!pool.length) return null;
+  const prices = new Set(pool.map(c => c?.prices?.market ?? null));
+  if (pool.length > 1 && prices.size > 1) return null;
+  return pool[0];
 }
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
@@ -109,8 +123,12 @@ async function pptSearch({ query, language, limit = 8, fetchImpl = fetch, timeou
       name: best.name ?? null,
       set: best.setName ?? best.set?.name ?? best.set ?? null,
       number: cardNumberOf(best) || null,
+      image: best.imageCdnUrl400 || best.imageCdnUrl || best.imageUrl || null,
+      url: best.tcgPlayerUrl || null,
+      updatedAt: best.prices?.lastUpdated || best.updatedAt || null,
       ...extractPrices(best),
     } : null,
+    candidates: cards.slice(0, 10).map(c => ({ name: c?.name ?? null, set: c?.setName ?? null, number: cardNumberOf(c) || null, usd: c?.prices?.market ?? null })),
     shape: cards.length ? shapeOf(cards[0]) : shapeOf(json),
     creditsLeftToday: remaining,
   };

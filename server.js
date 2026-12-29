@@ -2961,17 +2961,20 @@ async function tryRawFallback(item, originalGradeFilter, sellerPrice, language, 
   return rawResult;
 }
 
-// ─── Pokemon Price Tracker in scans — TEST accounts only ─────────────────────
-// For the e-mails listed in PPT_SCAN_EMAILS (comma-separated, Render env), an
-// English or Japanese raw Pokémon card is priced from Pokemon Price Tracker
-// (TCGPlayer market, USD → EUR) instead of eBay. Every other account, French
-// cards, graded cards and One Piece are untouched. Empty list = feature off.
+// ─── Pokemon Price Tracker in scans ──────────────────────────────────────────
+// English and Japanese raw Pokémon cards are priced from Pokemon Price Tracker
+// (TCGPlayer market, USD → EUR) instead of eBay, with the card's photo.
+// French cards, graded cards and One Piece stay on eBay.
+// Render env switches (no deploy needed):
+//   PPT_SCAN=off            → back to eBay for everyone
+//   PPT_SCAN_EMAILS=a@b,c@d → only these accounts get it (empty = everyone)
 const pptScanCtx = new (require('node:async_hooks').AsyncLocalStorage)();
 function pptScanAllowed() {
-  const email = (pptScanCtx.getStore()?.email || '').trim().toLowerCase();
-  if (!email) return false;
+  if ((process.env.PPT_SCAN || '').trim().toLowerCase() === 'off') return false;
   const list = (process.env.PPT_SCAN_EMAILS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
-  return list.includes(email);
+  if (!list.length || list.includes('*')) return true;
+  const email = (pptScanCtx.getStore()?.email || '').trim().toLowerCase();
+  return !!email && list.includes(email);
 }
 async function applyPptPrice(result, { language, gradeFilter, tcgCategory }) {
   try {
@@ -2991,7 +2994,19 @@ async function applyPptPrice(result, { language, gradeFilter, tcgCategory }) {
       ebay_market_price: result.market_price_usd ?? result.ebay_market_price ?? null, // kept for comparison
       market_price_usd: eur,                                                            // legacy name, value is EUR
       price_source: 'ppt',
-      ppt: { usd, eur, name: r.match.name, set: r.match.set, number: r.match.number },
+      ppt: { usd, eur, name: r.match.name, set: r.match.set, number: r.match.number, image: r.match.image, url: r.match.url },
+      // First row of the list under the price: the card's photo, the price and
+      // where it comes from. The eBay rows stay below it.
+      listings: [{
+        title: [r.match.name, r.match.set].filter(Boolean).join(' · '),
+        price: eur,
+        soldDate: new Date().toISOString(),
+        imageUrl: r.match.image || null,
+        itemUrl: r.match.url || null,
+        country: 'Pokemon Price Tracker',
+        listingType: '',
+        bidCount: null,
+      }, ...(result.listings || [])],
     };
   } catch (e) {
     console.warn('[Lakkot/ppt] skipped:', e.message);
