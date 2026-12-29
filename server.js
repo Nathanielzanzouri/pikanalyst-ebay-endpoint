@@ -3041,7 +3041,8 @@ async function applyPptPrice(result, { language, tcgCategory }) {
     if (gp) {
       const days = gradedHistory(r.ebay, g.company, g.grade, 7);
       if (days.length) {
-        out.listings = [row, ...days.map(d => ({
+        // No summary row here: the big price above already says it.
+        out.listings = [...days.map(d => ({
           title: `${d.count} vente${d.count > 1 ? 's' : ''} ${g.company} ${g.grade}${d.count > 1 ? ' · prix moyen' : ''}`,
           price: toEur(d.usd, 'USD'),
           soldDate: d.date + 'T12:00:00.000Z',
