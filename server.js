@@ -1851,7 +1851,16 @@ app.get('/debug/ppt', async (req, res) => {
   try {
     const graded = req.query.graded === '1';
     const r = await pptSearch({ query: q, language: (req.query.lang || 'EN').toString(), includeEbay: graded });
-    if (graded) r.ebay = JSON.stringify(r.ebay ?? null).slice(0, 6000); // raw graded block, to adapt the parser
+    if (graded) {
+      const e = r.ebay || {};
+      const k = (req.query.grade || 'psa10').toString();
+      // compact view for adapting the parser: keys + the tail of one grade's history
+      const h = e.priceHistory ? e.priceHistory[k] : null;
+      r.ebay = JSON.stringify({ keys: Object.keys(e), historyType: Array.isArray(h) ? 'array' : typeof h,
+        historyKeys: h && !Array.isArray(h) ? Object.keys(h).slice(-6) : null,
+        historyTail: Array.isArray(h) ? h.slice(-4) : (h ? Object.entries(h).slice(-4) : null),
+        grade: e.salesByGrade ? e.salesByGrade[k] : null, velocity: e.salesVelocity ?? null }).slice(0, 5000);
+    }
     return res.json({ ok: true, ...r });
   } catch (e) {
     return res.status(502).json({ ok: false, error: e.message, status: e.status || null, detail: e.body || null });
