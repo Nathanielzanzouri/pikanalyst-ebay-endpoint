@@ -1849,7 +1849,9 @@ app.get('/debug/ppt', async (req, res) => {
   if (pptTestCounter.day !== today) { pptTestCounter.day = today; pptTestCounter.n = 0; }
   if (++pptTestCounter.n > 300) return res.status(429).json({ error: 'daily test cap reached' });
   try {
-    const r = await pptSearch({ query: q, language: (req.query.lang || 'EN').toString() });
+    const graded = req.query.graded === '1';
+    const r = await pptSearch({ query: q, language: (req.query.lang || 'EN').toString(), includeEbay: graded });
+    if (graded) r.ebay = JSON.stringify(r.ebay ?? null).slice(0, 6000); // raw graded block, to adapt the parser
     return res.json({ ok: true, ...r });
   } catch (e) {
     return res.status(502).json({ ok: false, error: e.message, status: e.status || null, detail: e.body || null });

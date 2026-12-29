@@ -94,13 +94,14 @@ function shapeOf(v, depth = 0) {
   return typeof v;
 }
 
-async function pptSearch({ query, language, limit = 8, fetchImpl = fetch, timeoutMs = 8000 }) {
+async function pptSearch({ query, language, limit = 8, includeEbay = false, fetchImpl = fetch, timeoutMs = 8000 }) {
   const key = (process.env.PPT_API_KEY || '').trim();
   if (!key) throw new Error('PPT_API_KEY missing');
   const { name, number } = splitQuery(query);
   const params = new URLSearchParams({ search: number ? `${name} ${number}` : name, limit: String(limit) });
   const lang = pptLanguage(language);
   if (lang === 'japanese') params.set('language', 'japanese');
+  if (includeEbay) params.set('includeEbay', 'true'); // graded sales by grade (+1 credit)
   const res = await fetchImpl(`${PPT_BASE}?${params}`, {
     headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(timeoutMs),
@@ -128,6 +129,7 @@ async function pptSearch({ query, language, limit = 8, fetchImpl = fetch, timeou
       updatedAt: best.prices?.lastUpdated || best.updatedAt || null,
       ...extractPrices(best),
     } : null,
+    ebay: includeEbay && best ? (best.ebay ?? null) : undefined,
     candidates: cards.slice(0, 10).map(c => ({ name: c?.name ?? null, set: c?.setName ?? null, number: cardNumberOf(c) || null, usd: c?.prices?.market ?? null })),
     shape: cards.length ? shapeOf(cards[0]) : shapeOf(json),
     creditsLeftToday: remaining,
