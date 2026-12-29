@@ -2998,7 +2998,9 @@ async function applyPptPrice(result, { language, tcgCategory }) {
     const eur = usd != null ? toEur(usd, 'USD') : null;
     const ebayEur = result.market_price_usd ?? result.ebay_market_price ?? null;
     const label = g ? `${g.company} ${g.grade}` : 'raw';
-    const main = eur != null && pptWithinGuard(eur, ebayEur);
+    // Graded: PPT's price rests on real sales for that grade -> always the main
+    // price. Raw: TCGplayer market price, kept only within x0.5..x2 of eBay.
+    const main = eur != null && (gp ? true : pptWithinGuard(eur, ebayEur));
     console.log(`[Lakkot/ppt] ${result.card_name} ${result.card_number} (${lang}, ${label}) | ebay=€${ebayEur ?? '-'} | ppt=${usd != null ? '$' + usd + ' → €' + eur : 'no price'}${gp ? ' | sales=' + gp.count + ' ' + gp.method : ''} | main=${main ? 'ppt' : 'ebay'}`);
     if (eur == null) return result;
     const row = {
@@ -3009,7 +3011,7 @@ async function applyPptPrice(result, { language, tcgCategory }) {
       // Graded: link to eBay's sold listings for this card in this grade, so the
       // price can be checked by eye. Raw: TCGplayer page (the source of the price).
       itemUrl: gp
-        ? 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(`${result.card_name} ${result.card_number} ${g.company} ${g.grade}`) + '&LH_Sold=1&LH_Complete=1&_sop=13'
+        ? 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(`${result.card_name} ${result.card_number} ${g.company} ${g.grade}${lang === 'JP' ? ' japanese' : ''}`) + '&LH_Sold=1&LH_Complete=1&_sop=13'
         : (r.match.url || null),
       country: gp ? `Pokemon Price Tracker · ${gp.count} ventes` : 'Pokemon Price Tracker',
       listingType: '',
