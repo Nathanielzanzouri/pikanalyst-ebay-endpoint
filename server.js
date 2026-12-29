@@ -2667,13 +2667,17 @@ async function tryDbCache(card, language, dateRange, opts = {}) {
   const minSamples = parseInt(process.env.LOW_CONFIDENCE_THRESHOLD, 10) || 3;
   // Fresh mode keeps the dateRange window (current-market median). Stale mode
   // reaches back over the whole history — epoch 0 = no lower bound.
+  // Stale mode is capped: sales older than EBAY_STALE_MAX_DAYS (default 60) are
+  // no longer served as today's price (a 6-month-old sale misleads). The rows
+  // stay in the table; older cards fall through to Browse active listings.
+  const staleMaxDays = parseInt(process.env.EBAY_STALE_MAX_DAYS, 10) || 60;
   const cutoffSoldDate = allowStale
-    ? new Date(0).toISOString()
+    ? new Date(Date.now() - Math.max(staleMaxDays, dateRange) * 86400000).toISOString()
     : new Date(Date.now() - dateRange * 86400000).toISOString();
   // buildBrowseShapeFromSerp applies its OWN dateRange sold_date filter
   // (dateRange < 365). Pass a wide window in stale mode so historical sales
   // survive that second filter as well.
-  const buildRange = allowStale ? 3650 : dateRange;
+  const buildRange = allowStale ? Math.max(staleMaxDays, dateRange) : dateRange;
 
   try {
     const shared = opts.shared || null;
@@ -2690,7 +2694,7 @@ async function tryDbCache(card, language, dateRange, opts = {}) {
     if (shared) {
       if (!shared.all) shared.all = runQuery(new Date(0).toISOString());
       ({ data: rows, error } = await shared.all);
-      if (!error && rows && !allowStale) {
+      if (!error && rows) {
         const cutoffMs = new Date(cutoffSoldDate).getTime();
         rows = rows.filter(r => new Date(r.sold_date).getTime() >= cutoffMs);
       }
