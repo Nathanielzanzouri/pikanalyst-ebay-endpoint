@@ -3006,7 +3006,11 @@ async function applyPptPrice(result, { language, tcgCategory }) {
       price: eur,
       soldDate: (gp && gp.lastSaleDate) || new Date().toISOString(),
       imageUrl: r.match.image || null,
-      itemUrl: r.match.url || null,
+      // Graded: link to eBay's sold listings for this card in this grade, so the
+      // price can be checked by eye. Raw: TCGplayer page (the source of the price).
+      itemUrl: gp
+        ? 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(`${result.card_name} ${result.card_number} ${g.company} ${g.grade}`) + '&LH_Sold=1&LH_Complete=1&_sop=13'
+        : (r.match.url || null),
       country: gp ? `Pokemon Price Tracker · ${gp.count} ventes` : 'Pokemon Price Tracker',
       listingType: '',
       bidCount: null,
