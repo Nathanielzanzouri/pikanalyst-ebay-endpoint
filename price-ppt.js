@@ -136,4 +136,35 @@ async function pptSearch({ query, language, limit = 8, includeEbay = false, fetc
   };
 }
 
-module.exports = { isPptConfigured, pptLanguage, normNumber, splitQuery, pickBest, extractPrices, shapeOf, pptSearch, PPT_BASE };
+// Graded cards: PPT returns real sales (eBay + Fanatics) per grade under
+// card.ebay.salesByGrade, keyed "psa10", "cgc9_5", "bgs10"…
+function gradeKey(company, grade) {
+  const c = String(company || '').toLowerCase().replace(/[^a-z]/g, '');
+  const g = String(grade || '').trim().replace(',', '.').replace('.', '_').replace(/[^0-9_]/g, '');
+  return c && g ? c + g : null;
+}
+// Price for one grade, in USD. Needs at least 3 sales. Uses PPT's recent
+// "smart" price when PPT trusts it (medium/high, not flagged as outlier),
+// otherwise the median of the sales.
+function gradedPrice(ebay, company, grade) {
+  const key = gradeKey(company, grade);
+  const g = key && ebay && ebay.salesByGrade ? ebay.salesByGrade[key] : null;
+  if (!g || !(g.count >= 3)) return null;
+  const smart = g.smartMarketPrice;
+  const outlier = !!(ebay.smartPriceOutlierByGrade && ebay.smartPriceOutlierByGrade[key]);
+  const smartOk = smart && smart.price > 0 && !outlier && (smart.confidence === 'high' || smart.confidence === 'medium');
+  const usd = smartOk ? smart.price : (g.medianPrice > 0 ? g.medianPrice : null);
+  if (!(usd > 0)) return null;
+  return { key, usd, count: g.count, median: g.medianPrice ?? null, method: smartOk ? 'smart' : 'median', lastSaleDate: g.lastSaleDate || null };
+}
+
+// PPT replaces the eBay asking-price median only when the two stay within a
+// factor 2 of each other; a bigger gap usually means a wrong card or a thin market.
+function pptWithinGuard(pptEur, ebayEur) {
+  if (!(pptEur > 0)) return false;
+  if (!(ebayEur > 0)) return true;
+  const ratio = pptEur / ebayEur;
+  return ratio >= 0.5 && ratio <= 2;
+}
+
+module.exports = { gradeKey, gradedPrice, pptWithinGuard, isPptConfigured, pptLanguage, normNumber, splitQuery, pickBest, extractPrices, shapeOf, pptSearch, PPT_BASE };

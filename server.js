@@ -2978,38 +2978,55 @@ function pptScanAllowed() {
   const email = (pptScanCtx.getStore()?.email || '').trim().toLowerCase();
   return !!email && list.includes(email);
 }
-async function applyPptPrice(result, { language, gradeFilter, tcgCategory }) {
+async function applyPptPrice(result, { language, tcgCategory }) {
   try {
-    const { isPptConfigured, pptSearch } = require('./price-ppt');
+    const { isPptConfigured, pptSearch, gradedPrice, pptWithinGuard } = require('./price-ppt');
     const lang = String(language || '').toUpperCase();
     if (!result || !result.card_name || !result.card_number) return result;
     if (lang !== 'EN' && lang !== 'JP') return result;
-    if (gradeFilter || result.graded_via || tcgCategory === 'OnePiece' || result._tcgCategory === 'OnePiece') return result;
+    if (tcgCategory === 'OnePiece' || result._tcgCategory === 'OnePiece') return result;
+    // Graded scan: only when eBay matched that exact company + grade ('strict').
+    // Peer / raw fallbacks price something else, so they are left alone.
+    const via = result.graded_via || null;
+    const g = via === 'strict' && result.graded && result.graded.company && result.graded.grade ? result.graded : null;
+    if (via && !g) return result;
     if (!isPptConfigured() || !pptScanAllowed()) return result;
-    const r = await pptSearch({ query: `${result.card_name} ${result.card_number}`, language: lang, timeoutMs: 5000 });
-    const usd = r?.match?.usdMarket ?? null;
+    const r = await pptSearch({ query: `${result.card_name} ${result.card_number}`, language: lang, includeEbay: !!g, timeoutMs: 5000 });
+    if (!r?.match) { console.log(`[Lakkot/ppt] ${result.card_name} ${result.card_number} (${lang}) | no match | found=${r?.found ?? 0}`); return result; }
+    const gp = g ? gradedPrice(r.ebay, g.company, g.grade) : null;
+    const usd = g ? (gp?.usd ?? null) : (r.match.usdMarket ?? null);
     const eur = usd != null ? toEur(usd, 'USD') : null;
-    console.log(`[Lakkot/ppt] ${result.card_name} ${result.card_number} (${lang}) | ebay=€${result.market_price_usd ?? '-'} | ppt=${usd != null ? '$' + usd + ' → €' + eur : 'no match'} | found=${r?.found ?? 0}`);
+    const ebayEur = result.market_price_usd ?? result.ebay_market_price ?? null;
+    const label = g ? `${g.company} ${g.grade}` : 'raw';
+    const main = eur != null && pptWithinGuard(eur, ebayEur);
+    console.log(`[Lakkot/ppt] ${result.card_name} ${result.card_number} (${lang}, ${label}) | ebay=€${ebayEur ?? '-'} | ppt=${usd != null ? '$' + usd + ' → €' + eur : 'no price'}${gp ? ' | sales=' + gp.count + ' ' + gp.method : ''} | main=${main ? 'ppt' : 'ebay'}`);
     if (eur == null) return result;
-    return {
-      ...result,
-      ebay_market_price: result.market_price_usd ?? result.ebay_market_price ?? null, // kept for comparison
-      market_price_usd: eur,                                                            // legacy name, value is EUR
-      price_source: 'ppt',
-      ppt: { usd, eur, name: r.match.name, set: r.match.set, number: r.match.number, image: r.match.image, url: r.match.url },
-      // First row of the list under the price: the card's photo, the price and
-      // where it comes from. The eBay rows stay below it.
-      listings: [{
-        title: [r.match.name, r.match.set].filter(Boolean).join(' · '),
-        price: eur,
-        soldDate: new Date().toISOString(),
-        imageUrl: r.match.image || null,
-        itemUrl: r.match.url || null,
-        country: 'Pokemon Price Tracker',
-        listingType: '',
-        bidCount: null,
-      }, ...(result.listings || [])],
+    const row = {
+      title: [r.match.name, r.match.set, g ? `${g.company} ${g.grade}` : null].filter(Boolean).join(' · '),
+      price: eur,
+      soldDate: (gp && gp.lastSaleDate) || new Date().toISOString(),
+      imageUrl: r.match.image || null,
+      itemUrl: r.match.url || null,
+      country: gp ? `Pokemon Price Tracker · ${gp.count} ventes` : 'Pokemon Price Tracker',
+      listingType: '',
+      bidCount: null,
     };
+    const out = {
+      ...result,
+      ebay_listings_price: ebayEur,   // eBay value, kept for comparison
+      ppt: { usd, eur, graded: g ? label : null, sales: gp?.count ?? null, name: r.match.name, set: r.match.set, number: r.match.number, image: r.match.image, url: r.match.url, main },
+      listings: [row, ...(result.listings || [])],
+    };
+    if (main) {
+      // The panel's big price and its verdict read ebay_market_price.
+      out.ebay_market_price = eur;
+      out.market_price_usd = eur;     // legacy name, value is EUR
+      out.price_source = 'ppt';
+      if (gp) out.ebay_sales_count = gp.count; // real sales for that grade
+    } else {
+      out.ebay_market_price = ebayEur;
+    }
+    return out;
   } catch (e) {
     console.warn('[Lakkot/ppt] skipped:', e.message);
     return result;

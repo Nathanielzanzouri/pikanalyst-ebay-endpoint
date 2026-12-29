@@ -79,3 +79,28 @@ test('pptSearch reports an HTTP error without leaking the key', async () => {
   await assert.rejects(() => pptSearch({ query: 'x 1/2', fetchImpl: fake }), (e) => e.status === 401 && !String(e.message).includes('secret-key'));
   delete process.env.PPT_API_KEY;
 });
+
+const { gradeKey, gradedPrice, pptWithinGuard } = require('../price-ppt');
+test('graded: key, price choice and minimum sales', () => {
+  assert.equal(gradeKey('PSA', '10'), 'psa10');
+  assert.equal(gradeKey('CGC', '9.5'), 'cgc9_5');
+  const ebay = { salesByGrade: {
+    psa10: { count: 29, medianPrice: 55.2, smartMarketPrice: { price: 65, confidence: 'high' }, lastSaleDate: '2026-12-05' },
+    cgc10: { count: 76, medianPrice: 20.4, smartMarketPrice: { price: 16.6, confidence: 'low' } },
+    cgc8:  { count: 1, medianPrice: 8.4, smartMarketPrice: { price: 8.4, confidence: 'low' } },
+    psa9:  { count: 11, medianPrice: 21, smartMarketPrice: { price: 14, confidence: 'medium' } },
+  }, smartPriceOutlierByGrade: { psa9: true } };
+  assert.equal(gradedPrice(ebay, 'PSA', '10').usd, 65);
+  assert.equal(gradedPrice(ebay, 'CGC', '10').usd, 20.4);   // low confidence -> median
+  assert.equal(gradedPrice(ebay, 'PSA', '9').usd, 21);      // flagged outlier -> median
+  assert.equal(gradedPrice(ebay, 'CGC', '8'), null);        // fewer than 3 sales
+  assert.equal(gradedPrice(ebay, 'BGS', '10'), null);
+  assert.equal(gradedPrice(null, 'PSA', '10'), null);
+});
+test('guard: PPT becomes the main price only within x0.5..x2 of eBay', () => {
+  assert.equal(pptWithinGuard(5.43, 10.69), true);
+  assert.equal(pptWithinGuard(5059.99, 1201.24), false);
+  assert.equal(pptWithinGuard(4.94, 11.73), false);
+  assert.equal(pptWithinGuard(10, null), true);
+  assert.equal(pptWithinGuard(null, 10), false);
+});
