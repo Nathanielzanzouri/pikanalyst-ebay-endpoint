@@ -1833,6 +1833,29 @@ function extractPokemonFromMatches(visualMatches, targetLang = 'EN', options = {
   };
 }
 
+// ─── Pokemon Price Tracker — TEST ONLY ───────────────────────────────────────
+// Compare their English/Japanese prices with ours before deciding anything.
+// Not used by /scan: nothing from this source is shown to users.
+// On only when PPT_TEST_ENABLED=true and PPT_API_KEY is set in Render; capped
+// per day so an open URL cannot burn the plan's credits.
+const pptTestCounter = { day: '', n: 0 };
+app.get('/debug/ppt', async (req, res) => {
+  const { isPptConfigured, pptSearch } = require('./price-ppt');
+  if (process.env.PPT_TEST_ENABLED !== 'true') return res.status(404).json({ error: 'disabled' });
+  if (!isPptConfigured()) return res.status(503).json({ error: 'PPT_API_KEY missing' });
+  const q = (req.query.q || '').toString().trim().slice(0, 120);
+  if (!q) return res.status(400).json({ error: 'q required, e.g. q=pikachu 173/165' });
+  const today = new Date().toISOString().slice(0, 10);
+  if (pptTestCounter.day !== today) { pptTestCounter.day = today; pptTestCounter.n = 0; }
+  if (++pptTestCounter.n > 300) return res.status(429).json({ error: 'daily test cap reached' });
+  try {
+    const r = await pptSearch({ query: q, language: (req.query.lang || 'EN').toString() });
+    return res.json({ ok: true, ...r });
+  } catch (e) {
+    return res.status(502).json({ ok: false, error: e.message, status: e.status || null, detail: e.body || null });
+  }
+});
+
 // Debug endpoint — trace the full TCGPlayer lookup for a given card.
 // Usage: GET /debug/tcg-lookup?name=Gengar&number=284&set=me2pt5
 // Returns exactly what pokemontcg.io and TCGdex returned + final decision.
@@ -2938,7 +2961,49 @@ async function tryRawFallback(item, originalGradeFilter, sellerPrice, language, 
   return rawResult;
 }
 
-async function handleAnalyze({ imageBase64, streamTitle, sellerPrice, mode, manualCardOverride, language = 'WORLD', dateRange = 30, gradeFilter = null, tcgCategory = null }) {
+// ─── Pokemon Price Tracker in scans — TEST accounts only ─────────────────────
+// For the e-mails listed in PPT_SCAN_EMAILS (comma-separated, Render env), an
+// English or Japanese raw Pokémon card is priced from Pokemon Price Tracker
+// (TCGPlayer market, USD → EUR) instead of eBay. Every other account, French
+// cards, graded cards and One Piece are untouched. Empty list = feature off.
+const pptScanCtx = new (require('node:async_hooks').AsyncLocalStorage)();
+function pptScanAllowed() {
+  const email = (pptScanCtx.getStore()?.email || '').trim().toLowerCase();
+  if (!email) return false;
+  const list = (process.env.PPT_SCAN_EMAILS || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+  return list.includes(email);
+}
+async function applyPptPrice(result, { language, gradeFilter, tcgCategory }) {
+  try {
+    const { isPptConfigured, pptSearch } = require('./price-ppt');
+    const lang = String(language || '').toUpperCase();
+    if (!result || !result.card_name || !result.card_number) return result;
+    if (lang !== 'EN' && lang !== 'JP') return result;
+    if (gradeFilter || result.graded_via || tcgCategory === 'OnePiece' || result._tcgCategory === 'OnePiece') return result;
+    if (!isPptConfigured() || !pptScanAllowed()) return result;
+    const r = await pptSearch({ query: `${result.card_name} ${result.card_number}`, language: lang, timeoutMs: 5000 });
+    const usd = r?.match?.usdMarket ?? null;
+    const eur = usd != null ? toEur(usd, 'USD') : null;
+    console.log(`[Lakkot/ppt] ${result.card_name} ${result.card_number} (${lang}) | ebay=€${result.market_price_usd ?? '-'} | ppt=${usd != null ? '$' + usd + ' → €' + eur : 'no match'} | found=${r?.found ?? 0}`);
+    if (eur == null) return result;
+    return {
+      ...result,
+      ebay_market_price: result.market_price_usd ?? result.ebay_market_price ?? null, // kept for comparison
+      market_price_usd: eur,                                                            // legacy name, value is EUR
+      price_source: 'ppt',
+      ppt: { usd, eur, name: r.match.name, set: r.match.set, number: r.match.number },
+    };
+  } catch (e) {
+    console.warn('[Lakkot/ppt] skipped:', e.message);
+    return result;
+  }
+}
+async function handleAnalyze(params) {
+  const result = await handleAnalyzeCore(params);
+  return applyPptPrice(result, params || {});
+}
+
+async function handleAnalyzeCore({ imageBase64, streamTitle, sellerPrice, mode, manualCardOverride, language = 'WORLD', dateRange = 30, gradeFilter = null, tcgCategory = null }) {
   const rawTitle = streamTitle?.trim() ?? '';
   const hasTitle = rawTitle.length > 3 && !isFakeTitle(rawTitle);
 
@@ -5462,6 +5527,7 @@ app.post('/scan', async (req, res) => {
           .then(r => r, e => ({ data: null, error: e })),
       ]);
       scanUser = user;
+      if (user?.email) pptScanCtx.enterWith({ email: user.email }); // test accounts only, see applyPptPrice
       if (user) {
         // RPC expects _token (uuid), not p_user_id — verified via PGRST202
         // "Could not find the function public.consume_scan(p_user_id)".

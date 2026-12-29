@@ -1,0 +1,63 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { pptLanguage, normNumber, splitQuery, pickBest, extractPrices, pptSearch } = require('../price-ppt');
+
+test('language mapping: only Japanese is special, French is never sent', () => {
+  assert.equal(pptLanguage('JP'), 'japanese');
+  assert.equal(pptLanguage('japanese'), 'japanese');
+  assert.equal(pptLanguage('EN'), 'english');
+  assert.equal(pptLanguage('FR'), 'english');
+  assert.equal(pptLanguage(undefined), 'english');
+});
+
+test('card number normalisation', () => {
+  assert.equal(normNumber('173/165'), '173');
+  assert.equal(normNumber('025/020'), '25');
+  assert.equal(normNumber('TG12/TG30'), 'TG12');
+});
+
+test('query split', () => {
+  assert.deepEqual(splitQuery('pikachu 173/165'), { name: 'pikachu', number: '173/165' });
+  assert.deepEqual(splitQuery('charizard base set'), { name: 'charizard base set', number: '' });
+});
+
+test('pickBest needs the card number to match, never guesses', () => {
+  const cards = [
+    { name: 'Pikachu', cardNumber: '025/165', prices: { market: 1 } },
+    { name: 'Pikachu', cardNumber: '173/165', prices: { market: 50 } },
+  ];
+  assert.equal(pickBest(cards, { name: 'pikachu', number: '173/165' }).prices.market, 50);
+  assert.equal(pickBest(cards, { name: 'pikachu', number: '199/165' }), null);
+  assert.equal(pickBest(cards, { name: 'mewtwo', number: '173/165' }), null);
+});
+
+test('extractPrices reads market, low and a Cardmarket value when present', () => {
+  assert.deepEqual(extractPrices({ prices: { market: 12.5, low: 9 } }), { usdMarket: 12.5, usdLow: 9, eurCardmarket: null });
+  assert.equal(extractPrices({ prices: { market: 12.5 }, cardmarket: { trend: 10.2 } }).eurCardmarket, 10.2);
+  assert.deepEqual(extractPrices({}), { usdMarket: null, usdLow: null, eurCardmarket: null });
+});
+
+test('pptSearch sends the key as Bearer, adds language only for Japanese, returns the match', async () => {
+  process.env.PPT_API_KEY = 'test-key';
+  let seen;
+  const fake = async (url, opts) => {
+    seen = { url, auth: opts.headers.Authorization };
+    return { ok: true, headers: { get: () => '19990' }, json: async () => ({ data: [{ name: 'Meloetta EX', cardNumber: '025/020', setName: 'Shiny Collection', prices: { market: 51.2, low: 40 } }] }) };
+  };
+  const r = await pptSearch({ query: 'meloetta 025/020', language: 'JP', fetchImpl: fake });
+  assert.equal(seen.auth, 'Bearer test-key');
+  assert.match(seen.url, /language=japanese/);
+  assert.equal(r.match.usdMarket, 51.2);
+  assert.equal(r.creditsLeftToday, '19990');
+  await pptSearch({ query: 'pikachu 173/165', language: 'EN', fetchImpl: fake });
+  assert.doesNotMatch(seen.url, /language=/);
+  delete process.env.PPT_API_KEY;
+});
+
+test('pptSearch reports an HTTP error without leaking the key', async () => {
+  process.env.PPT_API_KEY = 'secret-key';
+  const fake = async () => ({ ok: false, status: 401, headers: { get: () => null }, text: async () => 'unauthorized' });
+  await assert.rejects(() => pptSearch({ query: 'x 1/2', fetchImpl: fake }), (e) => e.status === 401 && !String(e.message).includes('secret-key'));
+  delete process.env.PPT_API_KEY;
+});
