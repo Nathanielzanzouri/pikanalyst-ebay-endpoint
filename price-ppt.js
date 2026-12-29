@@ -158,6 +158,19 @@ function gradedPrice(ebay, company, grade) {
   return { key, usd, count: g.count, median: g.medianPrice ?? null, method: smartOk ? 'smart' : 'median', lastSaleDate: g.lastSaleDate || null };
 }
 
+// Most recent sale days for one grade: [{ date, usd (average that day), count }],
+// newest first. PPT gives sales per day, not per listing.
+function gradedHistory(ebay, company, grade, limit = 7) {
+  const key = gradeKey(company, grade);
+  const h = key && ebay && ebay.priceHistory ? ebay.priceHistory[key] : null;
+  if (!h || typeof h !== 'object') return [];
+  return Object.entries(h)
+    .filter(([d, v]) => /^\d{4}-\d{2}-\d{2}/.test(d) && v && v.average > 0 && v.count > 0)
+    .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+    .slice(0, limit)
+    .map(([d, v]) => ({ date: d.slice(0, 10), usd: v.average, count: v.count }));
+}
+
 // PPT replaces the eBay asking-price median only when the two stay within a
 // factor 2 of each other; a bigger gap usually means a wrong card or a thin market.
 function pptWithinGuard(pptEur, ebayEur) {
@@ -167,4 +180,4 @@ function pptWithinGuard(pptEur, ebayEur) {
   return ratio >= 0.5 && ratio <= 2;
 }
 
-module.exports = { gradeKey, gradedPrice, pptWithinGuard, isPptConfigured, pptLanguage, normNumber, splitQuery, pickBest, extractPrices, shapeOf, pptSearch, PPT_BASE };
+module.exports = { gradeKey, gradedPrice, gradedHistory, pptWithinGuard, isPptConfigured, pptLanguage, normNumber, splitQuery, pickBest, extractPrices, shapeOf, pptSearch, PPT_BASE };

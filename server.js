@@ -2993,7 +2993,7 @@ function pptScanAllowed() {
 }
 async function applyPptPrice(result, { language, tcgCategory }) {
   try {
-    const { isPptConfigured, pptSearch, gradedPrice, pptWithinGuard } = require('./price-ppt');
+    const { isPptConfigured, pptSearch, gradedPrice, gradedHistory, pptWithinGuard } = require('./price-ppt');
     const lang = String(language || '').toUpperCase();
     if (!result || !result.card_name || !result.card_number) return result;
     if (lang !== 'EN' && lang !== 'JP') return result;
@@ -3019,7 +3019,7 @@ async function applyPptPrice(result, { language, tcgCategory }) {
     const row = {
       title: [r.match.name, r.match.set, g ? `${g.company} ${g.grade}` : null].filter(Boolean).join(' · '),
       price: eur,
-      soldDate: (gp && gp.lastSaleDate) || new Date().toISOString(),
+      soldDate: new Date().toISOString(),   // keeps this summary row first (panel sorts by date)
       imageUrl: r.match.image || null,
       // Graded: link to eBay's sold listings for this card in this grade, so the
       // price can be checked by eye. Raw: TCGplayer page (the source of the price).
@@ -3036,6 +3036,23 @@ async function applyPptPrice(result, { language, tcgCategory }) {
       ppt: { usd, eur, graded: g ? label : null, sales: gp?.count ?? null, name: r.match.name, set: r.match.set, number: r.match.number, image: r.match.image, url: r.match.url, main },
       listings: [row, ...(result.listings || [])],
     };
+    // Graded: the rows under the summary become the latest real sales (one row
+    // per sale day, from PPT), instead of eBay asking prices.
+    if (gp) {
+      const days = gradedHistory(r.ebay, g.company, g.grade, 7);
+      if (days.length) {
+        out.listings = [row, ...days.map(d => ({
+          title: `${d.count} vente${d.count > 1 ? 's' : ''} ${g.company} ${g.grade}${d.count > 1 ? ' · prix moyen' : ''}`,
+          price: toEur(d.usd, 'USD'),
+          soldDate: d.date + 'T12:00:00.000Z',
+          imageUrl: r.match.image || null,
+          itemUrl: row.itemUrl,
+          country: 'vendu · eBay / Fanatics',
+          listingType: '',
+          bidCount: null,
+        }))];
+      }
+    }
     if (main) {
       // The panel's big price and its verdict read ebay_market_price.
       out.ebay_market_price = eur;

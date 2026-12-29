@@ -104,3 +104,14 @@ test('guard: PPT becomes the main price only within x0.5..x2 of eBay', () => {
   assert.equal(pptWithinGuard(10, null), true);
   assert.equal(pptWithinGuard(null, 10), false);
 });
+
+test('graded history: newest sale days first, bad rows dropped', () => {
+  const { gradedHistory } = require('../price-ppt');
+  const ebay = { priceHistory: { psa10: {
+    '2026-12-24': { average: 51.11, count: 1 }, '2026-12-28': { average: 63.995, count: 2 },
+    '2026-12-27': { average: 56, count: 1 }, '2026-12-01': { average: 0, count: 0 } } } };
+  const d = gradedHistory(ebay, 'PSA', '10', 2);
+  assert.deepEqual(d, [{ date: '2026-12-28', usd: 63.995, count: 2 }, { date: '2026-12-27', usd: 56, count: 1 }]);
+  assert.deepEqual(gradedHistory(ebay, 'CGC', '10'), []);
+  assert.deepEqual(gradedHistory(null, 'PSA', '10'), []);
+});
